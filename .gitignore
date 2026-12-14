@@ -1,0 +1,13 @@
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Python / MicroPython caches
+__pycache__/
+*.pyc
+
+# Runtime logs and captured frames
+*.log
+_t.jpg

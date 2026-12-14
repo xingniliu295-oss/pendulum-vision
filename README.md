@@ -43,7 +43,22 @@
 
 早期还做过 YOLOv8n 对比实验（2026-07-30，配置 100 epochs、batch 16、imgsz 640，`results.csv` 记录到 epoch 90），其训练记录保存在 `training/yolov8n/`（`args.yaml`、`results.csv`）。**最终 K230 部署采用的是上表的 AnchorBaseDet 模型，不是 YOLOv8n。**
 
-### 1.3 K230 端实现
+### 1.3 最终模型评估
+
+测试集和验证集各 14 张图像（最终 v3 数据集按 80%/10%/10% 划分）。使用 AICube 导出的预测文件，按 COCO 方式（IoU 0.5～0.95，101 点插值）计算：
+
+| 数据集 | 图片数 | mAP@0.5 | mAP@0.5:0.95 | Precision@0.4 | Recall@0.4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| test | 14 | 1.000 | 0.664 | 1.000 | 1.000 |
+| val | 14 | 1.000 | 0.690 | 0.933 | 1.000 |
+
+说明：
+
+- `Precision/Recall` 统计使用置信度阈值 0.4（与 `deploy_config.json` 一致）和 IoU 阈值 0.5。
+- 预测文件、真值和评估脚本在 `evaluation/` 中，可运行 `python evaluation/eval_coco.py` 复现。
+- test/val 各只有 14 张固定机位图像，该结果只反映当前采集场景的表现，不代表泛化性能。
+
+### 1.4 K230 端实现
 
 主程序为 `k230/pendulum_ai/stream_detect.py`，在 CanMV K230 上完成：
 
@@ -86,7 +101,7 @@ REF_Y_TOP       = 300
 REF_Y_BOTTOM    = 510
 ```
 
-摄影头位置变化后需要重新标定这些参数。
+摄像头位置变化后需要重新标定这些参数。
 
 ## 2. 目录结构
 
@@ -98,7 +113,7 @@ pendulum_vision/
 │  ├─ certificate_anonymized.jpg   # 匿名版获奖证书
 │  └─ demo_detection.jpg           # 实际检测画面
 ├─ k230/                           # SD 卡端代码（复制到 /sdcard/ 下）
-│  ├─ main.py                      # 入口：延时后执行 pendulum_ai/stream_detect.py
+│  ├─ main.py                      # 入口：按键检测 + 延时执行 stream_detect.py（不依赖 ybUtils）
 │  └─ pendulum_ai/
 │     ├─ stream_detect.py          # 最终版：检测 + 串口发送 + WiFi 图传
 │     ├─ run_detect.py             # CanMV IDE 调试用（虚拟显示）
@@ -110,6 +125,11 @@ pendulum_vision/
 │  ├─ images/                      # 148 张 jpg
 │  ├─ labels/                      # 148 个 YOLO txt
 │  └─ labels.txt                   # 类别名：ball
+├─ evaluation/
+│  ├─ eval_coco.py                 # 评估脚本
+│  ├─ metrics.json                 # 评估结果
+│  ├─ README.md                    # 评估说明
+│  └─ data/                        # 真值 + 预测 JSON
 └─ training/
    ├─ aicube_config.json           # AICube 训练配置
    ├─ splits/                      # train/val/test 划分文件
@@ -121,10 +141,25 @@ pendulum_vision/
 ### 3.1 硬件与固件
 
 - 视觉模块：亚博智能 K230 标准版
-- 原厂 SD 卡镜像：`SDCard K230 NO.60, Version 1.4.3`（2026-01-20）
+- 原厂 SD 卡镜像：`SDCard K230 NO.60, Version 1.4.3`（2026-01-20 构建）
 - 编程环境：CanMV IDE（MicroPython / K230）
 
-仓库只包含本人修改或新增的视觉文件。`main.py` 中按键检测依赖亚博原厂 SD 卡自带的 `ybUtils/YbKey.py`，因此**需要先使用原厂 SD 卡镜像**，不要直接把仓库当作完整系统镜像刷入。
+#### 原厂镜像与烧录工具
+
+- 亚博 K230 课程与资料页：[https://www.yahboom.com/study/K230](https://www.yahboom.com/study/K230)（页面顶部「资料汇总下载」中有出厂固件和烧录工具）
+- 官方固件下载与烧录教程：[https://www.yahboom.com/study/K230/14970](https://www.yahboom.com/study/K230/14970)
+- 固件文件名通常为 `CanMV_K230_YAHBOOM_micropython_Vx.x.x.img.gz`，解压后得到 `.img` 文件
+- 烧录工具：`K230BurningTool`，目标介质选择 `SD Card`
+
+首次使用原厂镜像时：
+
+1. 从上面的官方资料页下载与模块匹配的 `CanMV_K230_YAHBOOM_micropython_Vx.x.x.img.gz`。本仓库在 `Version 1.4.3` 的原厂 SD 卡镜像上开发和测试；若官方资料页提供多个版本，建议优先使用 1.4.3，或先在 CanMV IDE 中确认 `aicube`、`nncase_runtime` 等模块可正常导入。
+2. 解压固件，用 K230BurningTool 按官方教程烧录到 TF 卡（首次连接可能需要安装 K230 USB Boot Device 驱动）。
+3. 将 TF 卡插回模块并上电，确认 CanMV IDE 能识别设备。
+
+仓库不包含原厂固件镜像和 SDK（体积大且属于亚博发行物），需要从官方资料页获取。
+
+`main.py` 已改用 MicroPython 自带的 `machine` 模块直接读取板载按键（GPIO61），不再依赖 `ybUtils/YbKey.py`。但 `stream_detect.py` 仍需要 Yahboom/CanMV 固件内置的 `aicube`、`nncase_runtime`、`media` 等模块，因此不能把仓库当作完整系统镜像直接刷入。
 
 ### 3.2 部署到 K230
 
